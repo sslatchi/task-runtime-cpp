@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          if [ "${{ matrix.compiler }}" = clang ]; then export CXX=clang++; else export CXX=g++; fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - run: cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure
+      - name: Benchmark (informational)
+        run: ./build/taskrt_bench --tasks 32 --max-threads 4
+
+  sanitizers:
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [thread, address, undefined]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DTASKRT_SANITIZE=${{ matrix.sanitizer }} -DTASKRT_BUILD_BENCH=OFF
+      - run: cmake --build build -j
+      - name: Run tests five times to shake out races
+        run: for i in 1 2 3 4 5; do ./build/taskrt_tests || exit 1; done
+
+  valgrind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DTASKRT_BUILD_BENCH=OFF
+      - run: cmake --build build -j
+      - run: valgrind --leak-check=full --error-exitcode=1 --errors-for-leak-kinds=definite,indirect ./build/taskrt_tests
